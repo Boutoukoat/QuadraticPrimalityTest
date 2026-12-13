@@ -1252,10 +1252,8 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
         // s, t = 2 * s*t, s^2 * a + t^2
         if (__builtin_constant_p(sgn) && sgn == -1 && __builtin_constant_p(a) && a == 1)
         {
-            // s, t = 2 * s*t, t^2 - s^2 = (t+s) * (t+2*m-s)
-            mpz_add(t2, t, p->m);
-            mpz_add(t2, t2, p->m);
-            mpz_sub(t2, t2, s); // t2 = t+2*m - s
+            // s, t = 2 * s*t, t^2 - s^2 = (t+s) * (t-s)
+            mpz_sub(t2, t, s);  // t2 = t - s
             mpz_add(tmp, t, s); // tmp = t + s;
             mpz_mul(s, s, t);
             mpz_mul(t, t2, tmp); // t^2 - s^2
@@ -1268,7 +1266,6 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
             {
                 // s2 = s * ( m - s)
                 mpz_sub(tmp, p->m, s);
-                mpz_mod_positive_reduce(tmp, s2, p);
                 mpz_mul(s2, s, tmp);
             }
             else
@@ -1291,11 +1288,12 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
             }
             else
             {
-                mpz_mul_ui(t, s2, a);
-                mpz_add(t, t, t2);
+                mpz_mul_ui(tmp, s2, a);
+                mpz_add(t, tmp, t2);
             }
         }
 
+        // square done, now check the exponent bits
         if (mpz_tstbit(e1, bit))
         {
             if (mpz_tstbit(e3, bit))
@@ -1324,7 +1322,6 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
                 {
                     // t -= s * a
                     mpz_sub(t, t, tmp);
-                    mpz_mod_positive_reduce(t, tmp, p);
                 }
                 else
                 {
@@ -1335,7 +1332,7 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
             else
             {
                 // divides
-		// d = 1/(t0^2 - sgn*a) precomputed
+                // d = 1/(t0^2 - sgn*a) precomputed
                 // s, t = (t0*s - t)*d*x + (-a*sgn*s + t0*t)*d
                 if (__builtin_constant_p(a) && a == 1)
                 {
@@ -1360,14 +1357,11 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
                 {
                     // t += s * a
                     mpz_add(t, t, tmp);
-                    mpz_mod_positive_reduce(s, tmp, p);
                 }
                 else
                 {
                     // t -= s * a
                     mpz_sub(t, t, tmp);
-                    mpz_mod_positive_reduce(s, tmp, p);
-                    mpz_mod_positive_reduce(t, tmp, p);
                 }
 
                 // multiplication by d
@@ -1379,6 +1373,9 @@ static inline __attribute__((always_inline)) void mpz_exponentiate(mpz_t s, mpz_
         mpz_mod_fast_reduce(s, tmp, p);
         mpz_mod_fast_reduce(t, tmp, p);
     }
+
+    mpz_mod_positive_reduce(s, tmp, p);
+    mpz_mod_positive_reduce(t, tmp, p);
 
     mpz_mod_from_montg(s, tmp, p);
     mpz_mod_from_montg(t, tmp, p);
@@ -1561,7 +1558,7 @@ bool mpz_quadratic_primality(mpz_t n, bool verbose)
     mpz_set_ui(bs, 1);
     mpz_set_ui(bt, 2);
     mpz_add_ui(e, n, 1);
-    mod_precompute_t *pcpt = mpz_mod_precompute(n, 1, verbose);
+    mod_precompute_t *pcpt = mpz_mod_precompute(n, verbose);
     if (mod8 == 3 || mod8 == 7)
     {
         // Check (x+2)^(n+1) mod (n, x^2+1) == 5
@@ -1768,8 +1765,10 @@ void quadratic_primality_self_test(void)
     p = mpz_mod_precompute(ma);
     assert(p->special_case == true);
     assert(p->montg == true);
-    assert(p->proth == true);
-    assert(p->gmn == false);
+    assert(p->prothp == true);
+    assert(p->prothm == false);
+    assert(p->gmnp == false);
+    assert(p->gmnm == false);
     assert(p->n2 == 64);
     assert(p->n == 128);
     mpz_set_ui(ma, 0xabcdef01abcdef01ull);
@@ -1797,10 +1796,10 @@ void quadratic_primality_self_test(void)
     p = mpz_mod_precompute(ma);
     assert(p->special_case == true);
     assert(p->montg == true);
-    assert(p->gmn == true);
-    assert(p->proth == false);
-    assert(p->n2 == 128);
-    assert(p->n == 152);
+    assert(p->gmnm == true);
+    assert(p->gmnp == false);
+    assert(p->prothp == false);
+    assert(p->prothm == false);
     mpz_set_ui(ma, 0xabcdef01abcdef01ull);
     mpz_mul(ma, ma, ma);
     mpz_set_ui(mb, 0x1234567812345678ull);
@@ -1940,7 +1939,7 @@ void quadratic_primality_self_test(void)
     mpz_mul_2exp(ma, ma, 128);
     mpz_add_ui(ma, ma, 1);
     p = mpz_mod_precompute(ma);
-    assert(p->proth == true);
+    assert(p->prothp == true);
     mpz_set_ui(ms, 1);
     mpz_set_ui(mt, 5);
     mpz_set_ui(me, 0x8); // exponent sequence is doubling-only
