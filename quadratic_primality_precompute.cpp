@@ -1,8 +1,4 @@
-// -----------------------------------------------------------------------
-// Simple primality test
-//
-// precompute for modular reduction
-// -----------------------------------------------------------------------
+// ------------------------------------------------------------------------------------------
 
 #include <assert.h>
 #include <math.h>
@@ -149,38 +145,36 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
 
     if (!p->special_case)
     {
-        // check a close power of 2^s - b  (log2(b) < log2(n) / 2)
+        // check a close power of 2^s - b  with (1 << s) >= b^2
         mpz_set_ui(tmp, 1);
         mpz_mul_2exp(tmp, tmp, p->n);
-        mpz_sub(tmp, tmp, p->m); // tmp = 2^n - modulus
-        p->power2m = (p->n >= 64 && mpz_sgn(tmp) > 0 && mpz_sizeinbase(tmp, 2) < p->n2);
+        mpz_sub(p->mb, tmp, p->m); // tmp = 2^n - modulus
+        p->power2m = (p->n >= 64 && mpz_sgn(p->mb) > 0 && mpz_sizeinbase(p->mb, 2) < p->n2);
         if (p->power2m)
         {
             p->s = p->n;
-            mpz_set(p->mb, tmp);
             p->special_case = true;
         }
     }
 
     if (!p->special_case)
     {
-        // check a close power of 2^s + b  with (log2(b) < log2(n) / 2)
+        // check a close power of 2^s + b  with (1 << s) >= b^2
         mpz_set_ui(tmp, 1);
         mpz_mul_2exp(tmp, tmp, p->n - 1);
-        mpz_sub(tmp, p->m, tmp); // tmp = modulus - 2^n
-        p->power2p = (p->n >= 64 && mpz_sgn(tmp) > 0 && mpz_sizeinbase(tmp, 2) < p->n2);
+        mpz_sub(p->mb, p->m, tmp); // tmp = modulus - 2^n
+        p->power2p = (p->n >= 64 && mpz_sgn(p->mb) > 0 && mpz_sizeinbase(p->mb, 2) < p->n2);
         if (p->power2p)
         {
             p->s = p->n - 1;
-            mpz_set(p->mb, tmp);
             p->special_case = true;
         }
     }
 
     if (!p->special_case)
     {
-        // check a Proth number  a * 2^s + 1
-        uint64_t s = p->n / 2;
+        // check a Proth number  a * 2^s + 1 with (1 << s) >= a
+        uint64_t s = p->n2;
         mpz_mod_2exp(tmp, n, s);
         if (s >= 64 && mpz_cmp_ui(tmp, 1) == 0)
         {
@@ -205,12 +199,12 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
 
     if (!p->special_case)
     {
-        // check a Proth number  a * 2^s - 1
-        uint64_t s = p->n / 2;
+        // check a Proth number  a * 2^s - 1 with (1 << s) >= a
+        uint64_t s = p->n2;
         mpz_mod_2exp(tmp, n, s);
         mpz_add_ui(tmp, tmp, 1);
         mpz_div_2exp(tmp, tmp, s);
-        if (p->s >= 64 && mpz_cmp_ui(tmp, 1) == 0)
+        if (s >= 64 && mpz_cmp_ui(tmp, 1) == 0)
         {
             while (mpz_tstbit(n, s) == 1)
             {
@@ -218,7 +212,7 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
             }
             // the least significant half of the number is 0xfff...f
             // precompute the most significant part of the number
-            mpz_div_2exp(p->ma, n, p->s);
+            mpz_div_2exp(p->ma, n, s);
             mpz_add_ui(p->ma, p->ma, 1);
             mpz_set_ui(tmp, 1);
             mpz_mul_2exp(tmp, tmp, s);
@@ -234,29 +228,40 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
 
     if (!p->special_case)
     {
-        // check a generalized mersenne number a * 2^s + b
+        // check a generalized mersenne number a * 2^s + b  with (1 << s) >= a*b^2
         // start from the middle of the modulus
-        uint64_t s = p->n / 2;
+        uint64_t s = p->n2;
         while (s < p->n && mpz_tstbit(n, s) == 0)
         {
             s += 1;
         }
-        // make sure reduction is worth it  (TODO)
-        if (3 * --s > p->n)
+        // make sure reduction is worth it
+        if (s >= 64)
         {
             mpz_mod_2exp(p->mb, n, s);
             mpz_div_2exp(p->ma, n, s);
-            if (mpz_cmp_ui(p->ma, 2) > 0)
+            // verify log2(a * b^2) < s      (quick approximation)
+	    uint64_t size_a = mpz_sizeinbase(p->ma, 2);
+            uint64_t size_b = mpz_sizeinbase(p->mb, 2);
+            if (size_a > 1 && size_b > 1 && size_a + 2 * size_b < s)
             {
-                mpz_gcd(tmp, p->ma, n);
-                if (mpz_cmp_ui(tmp, 1) == 0 && 2 * (mpz_sizeinbase(p->ma, 2) + mpz_sizeinbase(p->mb, 2)) < p->n)
+                mpz_mul(tmp, p->mb, p->mb);
+                mpz_mul(p->inv, tmp, p->ma);
+                mpz_set_ui(tmp, 1);
+                mpz_mul_2exp(tmp, tmp, s);
+                // verify a * b^2 < (1 << s)  (exact check)
+                if (mpz_cmp(tmp, p->inv) > 0)
                 {
-                    mpz_mul(tmp, p->ma, p->ma);
-                    mpz_invert(p->inv, tmp, n);
-                    p->s = s;
-                    p->montg = true;
-                    p->gmnp = true;
-                    p->special_case = true;
+                    mpz_gcd(tmp, p->ma, n);
+                    if (mpz_cmp_ui(tmp, 1) == 0)
+                    {
+                        mpz_mul(tmp, p->ma, p->ma);
+                        mpz_invert(p->inv, tmp, n);
+                        p->s = s;
+                        p->montg = true;
+                        p->gmnp = true;
+                        p->special_case = true;
+                    }
                 }
             }
         }
@@ -266,13 +271,13 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
     {
         // check a generalized mersenne number a * 2^s - b
         // start from the middle of the modulus
-        uint64_t s = p->n / 2;
+        uint64_t s = p->n2;
         while (mpz_tstbit(n, s) == 1)
         {
             s += 1;
         }
-        // make sure reduction is worth it  (TODO)
-        if (3 * --s > p->n)
+        // make sure reduction is worth it
+        if (s >= 64)
         {
             mpz_set_ui(tmp, 1);
             mpz_mul_2exp(tmp, tmp, s);
@@ -280,17 +285,28 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
             mpz_sub(p->mb, tmp, p->mb);
             mpz_div_2exp(p->ma, n, s);
             mpz_add_ui(p->ma, p->ma, 1);
-            if (mpz_cmp_ui(p->ma, 2) > 0)
+            // verify log2(a * b^2) < s      (quick approximation)
+	    uint64_t size_a = mpz_sizeinbase(p->ma, 2);
+	    uint64_t size_b = mpz_sizeinbase(p->mb, 2);
+            if (size_a > 1 && size_b > 1 &&  size_a + 2 * size_b < s)
             {
-                mpz_gcd(tmp, p->ma, n);
-                if (mpz_cmp_ui(tmp, 1) == 0 && 2 * (mpz_sizeinbase(p->ma, 2) + mpz_sizeinbase(p->mb, 2)) < p->n)
+                mpz_mul(tmp, p->mb, p->mb);
+                mpz_mul(p->inv, tmp, p->ma);
+                mpz_set_ui(tmp, 1);
+                mpz_mul_2exp(tmp, tmp, s);
+                // verify a * b^2 < (1 << s)  (exact check)
+                if (mpz_cmp(tmp, p->inv) > 0)
                 {
-                    mpz_mul(tmp, p->ma, p->ma);
-                    mpz_invert(p->inv, tmp, n);
-                    p->s = s;
-                    p->montg = true;
-                    p->gmnm = true;
-                    p->special_case = true;
+                    mpz_gcd(tmp, p->ma, n);
+                    if (mpz_cmp_ui(tmp, 1) == 0)
+                    {
+                        mpz_mul(tmp, p->ma, p->ma);
+                        mpz_invert(p->inv, tmp, n);
+                        p->s = s;
+                        p->montg = true;
+                        p->gmnm = true;
+                        p->special_case = true;
+                    }
                 }
             }
         }
@@ -320,7 +336,7 @@ struct mod_precompute_t *mpz_mod_precompute(mpz_t n, bool verbose)
                 printf("Repunit (%lu^%lu%s1)/(%lu%s1)\n", b, k, (sign > 0 ? "+" : "-"), k, (sign > 0 ? "+" : "-"));
                 printf("Not yet optimized\n");
                 // TODO figure out a modular reduction mod B^N
-                // (when B is 2, the case is quite quadratic)
+                // (when B is 2, the case is quite known)
                 // TODO exponent optimizations
             }
         }
